@@ -6642,7 +6642,7 @@ thead th{color:#eaf6ff;background:linear-gradient(100deg,#173b68,#205383 56%,#25
 .pullOutActions > .controlBtn[data-pullout-bulk-delete="1"],
 .pullOutActions > .controlBtn[data-pullout-bulk-retrieve="1"]{display:inline-flex;align-items:center;justify-content:center;line-height:1;}
 .pullOutList{max-height:58vh;overflow:auto;border:1px solid #d7e5ef;border-radius:12px;background:#fff;}
-.pullOutHeader,.pullOutRow{display:grid;grid-template-columns:42px minmax(110px,1fr) minmax(220px,2.4fr) minmax(130px,1.25fr) minmax(210px,1.9fr);gap:0;align-items:center;}
+.pullOutHeader,.pullOutRow{display:grid;grid-template-columns:42px minmax(110px,1fr) minmax(220px,2.4fr) minmax(130px,1.2fr) minmax(130px,1.1fr) minmax(210px,1.9fr);gap:0;align-items:center;}
 .pullOutSelectHead{display:flex;align-items:center;justify-content:center;}
 .pullOutSelectCell{display:flex;align-items:center;justify-content:center;}
 .pullOutItemCheck,#pullOutSelectAll{width:16px;height:16px;accent-color:#2563eb;cursor:pointer;}
@@ -6662,11 +6662,17 @@ thead th{color:#eaf6ff;background:linear-gradient(100deg,#173b68,#205383 56%,#25
 .pullOutRetrieveBtn{border-color:#fde68a!important;background:#fffbeb!important;color:#b45309!important;}
 @media(max-width:760px){
   .pullOutModal{width:96vw!important;}
-  .pullOutHeader,.pullOutRow{grid-template-columns:42px 90px minmax(180px,1.8fr) 120px 170px;min-width:646px;}
+  .pullOutHeader,.pullOutRow{grid-template-columns:42px 90px minmax(180px,1.8fr) 130px 120px 170px;min-width:732px;}
   .pullOutList{overflow:auto;}
 }
 </style>
-
+<style id="pullOutSlipNumberStyles">
+.pullOutSlipTag{display:inline-flex;align-items:center;max-width:100%;padding:5px 8px;border:1px solid #fed7aa;border-radius:8px;background:#fff7ed;color:#9a3412;font-weight:900;white-space:normal;overflow-wrap:anywhere;}
+.pullOutSlipEntryLabel{display:block;margin:0 0 6px;color:#9a3412;font-size:10px;font-weight:950;letter-spacing:.06em;}
+.pullOutSlipEntryInput{width:100%;min-height:45px;padding:10px 12px;border:1px solid #fdba74;border-radius:11px;background:#fff;color:#7c2d12;font-size:14px;font-weight:850;outline:none;}
+.pullOutSlipEntryInput:focus{border-color:#f97316;box-shadow:0 0 0 3px rgba(249,115,22,.11);}
+.pullOutSlipEntryActions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;}
+</style>
 
 <style id="pullOutConfirmCenterFinal">
 /* PULL OUT ONLY — confirmation must float centered INSIDE the Pull Out modal */
@@ -8500,6 +8506,7 @@ tbody tr:hover td{background:#f1f5ff;border-bottom-color:#dce6fb;}
           <th>BRANCH</th>
           <th>TAG</th>
           <th>SI NO.</th>
+          <th>PULL OUT SLIP NO.</th>
           <th>USER</th>
           <th>TABLE</th>
           <th>DETAILS</th>
@@ -10549,11 +10556,12 @@ async function supabaseRequest(
     String(path || "").includes("?")
   ){
     try{
+      const historySelectFields = "NTAGN,%22SI%20NO.%22,BR";
       const historyReadUrl =
         SUPABASE_URL +
         "/rest/v1/" +
         path +
-        "&select=NTAGN,%22SI%20NO.%22,BR";
+        "&select=" + historySelectFields;
 
       const historyReadResponse =
         await fetch(
@@ -10743,6 +10751,20 @@ async function recordInventoryHistory(
       query.get("si_no")?.replace(/^eq\./i,"") ||
       "";
 
+    // The pull_out table reuses its own SI NO. column for Pull Out Slip No.
+    // Branch *_scanresults rows continue to use SI NO. as a sold transaction number.
+    let pullOutSlipNo = "";
+    if(table.toLowerCase() === "pull_out") {
+      pullOutSlipNo = si || getValue("PULL_OUT_SLIP_NO","pull_out_slip_no");
+      if(!pullOutSlipNo){
+        for(const candidate of rows){
+          const candidateSlip=candidate?.["SI NO."] ?? candidate?.PULL_OUT_SLIP_NO ?? candidate?.pull_out_slip_no ?? "";
+          if(String(candidateSlip).trim()){pullOutSlipNo=String(candidateSlip).trim();break;}
+        }
+      }
+      si = "";
+    }
+
     /* Exact database header used by gai_stocks/gai_scanresults.
        If the first row has no SI, inspect the captured rows. */
     if(!si){
@@ -10806,6 +10828,9 @@ async function recordInventoryHistory(
     if(si){
       details += " • SI NO.: " + si;
     }
+    if(pullOutSlipNo){
+      details += " • PULL OUT SLIP NO.: " + pullOutSlipNo;
+    }
 
     /* Human-readable table label. Keep the database table names out of
        the History display while preserving the real source in payload_summary. */
@@ -10835,6 +10860,7 @@ async function recordInventoryHistory(
     /* Keep History small. Never copy a complete bulk-import payload. */
     if(first.DESCRIPTION) payloadSummary.description = String(first.DESCRIPTION).slice(0,200);
     if(first.STATUS) payloadSummary.status = String(first.STATUS).slice(0,100);
+    if(pullOutSlipNo) payloadSummary.pull_out_slip_no = pullOutSlipNo;
 
     const historyRow = {
       branch: branch ? branch.toUpperCase() : "",
@@ -10843,6 +10869,7 @@ async function recordInventoryHistory(
       table_name: historyTableLabel,
       ntagn: tag,
       si_no: si,
+      pull_out_slip_no: pullOutSlipNo,
       user_email: typeof currentEmail !== "undefined" ? (currentEmail || "") : "",
       details: details,
       payload_summary: payloadSummary
@@ -10902,6 +10929,7 @@ function recordInventoryHistoryEvent(event = {}){
       table_name: tableName || (branch ? branch + " stocks" : "stocks"),
       ntagn: "",
       si_no: "",
+      pull_out_slip_no: "",
       user_email: typeof currentEmail !== "undefined" ? (currentEmail || "") : "",
       details: String(event.details || action),
       payload_summary: {
@@ -10984,7 +11012,7 @@ async function loadInventoryHistory(){
   }catch(error){
     console.warn("History load failed:", error);
     body.innerHTML = `
-      <tr><td colspan="8" style="text-align:center;padding:24px;color:#b91c1c;">
+      <tr><td colspan="9" style="text-align:center;padding:24px;color:#b91c1c;">
         Unable to load transaction history.
       </td></tr>`;
   }
@@ -11001,7 +11029,7 @@ function renderInventoryHistory(rows, pageInfo = {}){
 
   if(!rows.length){
     body.innerHTML = `
-      <tr><td colspan="8" style="text-align:center;padding:28px;color:#7890a0;">
+      <tr><td colspan="9" style="text-align:center;padding:28px;color:#7890a0;">
         No transactions recorded yet.
       </td></tr>`;
     if(countEl) countEl.textContent = "0 transactions";
@@ -11021,6 +11049,7 @@ function renderInventoryHistory(rows, pageInfo = {}){
         <td>${escapeHtml(row.branch || "—")}</td>
         <td>${escapeHtml(row.ntagn || "—")}</td>
         <td>${escapeHtml(row.si_no || "—")}</td>
+        <td>${escapeHtml(row.pull_out_slip_no || "—")}</td>
         <td>${escapeHtml(row.user_email || "—")}</td>
         <td>${escapeHtml(row.table_name || "—")}</td>
         <td>${escapeHtml(row.details || "—")}</td>
@@ -20141,6 +20170,12 @@ let pullOutPopupRows = [];
 let pullOutPopupLoading = false;
 let pullOutSelectedKeys = new Set();
 
+// Pull Out records use the central pull_out table's SI NO. column as the slip number.
+// Fallback keeps older records (from the temporary PULL_OUT_SLIP_NO implementation) readable.
+function getPullOutSlipNo(row){
+  return String(row?.["SI NO."] || row?.PULL_OUT_SLIP_NO || row?.pull_out_slip_no || "").trim();
+}
+
 function pullOutSelectionKey(branch, tag){
   return (
     String(branch || "").trim().toUpperCase() +
@@ -20166,7 +20201,7 @@ function getSelectedPullOutItems(){
     .filter(item=>item.branch && item.tag);
 }
 
-function pullOutRecordFromStock(row, branch, tag){
+function pullOutRecordFromStock(row, branch, tag, slipNo){
   const record = {};
   DB_COLUMNS.forEach(col=>{
     record[col] = row?.[col] !== undefined && row?.[col] !== null
@@ -20175,7 +20210,11 @@ function pullOutRecordFromStock(row, branch, tag){
   });
   record.BR = branch;
   record.NTAGN = tag;
+  // pull_out is a dedicated central table; use its existing SI NO. column
+  // for the Pull Out Slip Number. This does not touch branch Sold Out tables.
+  record["SI NO."] = String(slipNo || "").trim().toUpperCase();
   record.STATUS = "PULL OUT";
+  if(!record["SI NO."]) throw new Error("Pull Out Slip Number is required.");
   record["DATE AND TIME"] = philippineDateTime();
   record["USER EMAIL"] = currentEmail || null;
   return record;
@@ -20184,10 +20223,46 @@ function pullOutRecordFromStock(row, branch, tag){
 async function addStockToPullOut(branch, tag, button){
   branch = String(branch || "").trim().toUpperCase();
   tag = String(tag || "").trim();
-  if(!branch || !tag){
-    showStatus("Missing branch or NTAGN.");
-    return;
-  }
+  if(!branch || !tag){showStatus("Missing branch or NTAGN.");return;}
+  const existing=document.getElementById("pullOutSlipEntryModal");
+  if(existing)existing.remove();
+  const modal=document.createElement("div");
+  modal.id="pullOutSlipEntryModal";
+  modal.className="modalBackdrop";
+  modal.innerHTML=`
+    <div class="modalCard" role="dialog" aria-modal="true" aria-label="Enter Pull Out Slip Number" style="width:min(420px,94vw);">
+      <div class="modalTitle">Pull Out Slip Number</div>
+      <div class="modalSub" style="margin:7px 0 13px;">Enter the slip number for tag <b>${escapeHtml(tag)}</b> in branch <b>${escapeHtml(branch)}</b>.</div>
+      <label class="pullOutSlipEntryLabel" for="pullOutSlipEntryInput">PULL OUT SLIP NO.</label>
+      <input id="pullOutSlipEntryInput" class="pullOutSlipEntryInput" type="text" maxlength="80" autocomplete="off" placeholder="Enter Pull Out Slip Number">
+      <div class="pullOutSlipEntryActions">
+        <button type="button" class="controlBtn" id="pullOutSlipCancelBtn">CANCEL</button>
+        <button type="button" class="controlBtn primary" id="pullOutSlipConfirmBtn" disabled>ADD TO PULL OUT</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  const input=modal.querySelector("#pullOutSlipEntryInput");
+  const confirm=modal.querySelector("#pullOutSlipConfirmBtn");
+  const close=()=>modal.remove();
+  modal.querySelector("#pullOutSlipCancelBtn").addEventListener("click",close);
+  modal.addEventListener("click",event=>{if(event.target===modal)close();});
+  input.addEventListener("input",()=>{confirm.disabled=!String(input.value||"").trim();});
+  const submit=async()=>{
+    const slipNo=String(input.value||"").trim().toUpperCase();
+    if(!slipNo){input.focus();return;}
+    close();
+    await addStockToPullOutWithSlip(branch,tag,slipNo,button);
+  };
+  confirm.addEventListener("click",submit);
+  input.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();submit();}});
+  setTimeout(()=>input.focus(),40);
+}
+
+async function addStockToPullOutWithSlip(branch, tag, slipNo, button){
+  branch = String(branch || "").trim().toUpperCase();
+  tag = String(tag || "").trim();
+  slipNo = String(slipNo || "").trim().toUpperCase();
+  if(!branch || !tag || !slipNo){showStatus("Branch, tag number and Pull Out Slip Number are required.");return;}
 
   if(button){
     button.disabled = true;
@@ -20229,7 +20304,7 @@ async function addStockToPullOut(branch, tag, button){
       "pull_out",
       {
         method:"POST",
-        body:[pullOutRecordFromStock(stocks[0],branch,tag)],
+        body:[pullOutRecordFromStock(stocks[0],branch,tag,slipNo)],
         prefer:"return=minimal"
       }
     );
@@ -20250,7 +20325,7 @@ async function addStockToPullOut(branch, tag, button){
       )
     ]);
 
-    showStatus(tag + " added to Pull Out and removed from Stocks and Audit.");
+    showStatus(tag + " added to Pull Out under slip " + slipNo + " and removed from Stocks and Audit.");
     currentPage = 1;
     await refreshDashboard();
 
@@ -20367,7 +20442,7 @@ async function openPullOutPopup(){
             <option value="RETRIEVE">DELETED</option>
             <option value="ALL">ALL STATUS</option>
           </select>
-          <input id="pullOutSearch" class="pullOutInput" type="search" autocomplete="off" placeholder="🔍 Search by Tag Number">
+          <input id="pullOutSearch" class="pullOutInput" type="search" autocomplete="off" placeholder="🔍 Search by Tag or Pull Out Slip No.">
           <button type="button" class="controlBtn" data-pullout-refresh="1">♻ Refresh</button>
         </div>
 
@@ -20386,6 +20461,7 @@ async function openPullOutPopup(){
         </div>
         <div>LENS TYPE</div>
         <div>DESCRIPTION</div>
+        <div>PULL OUT SLIP NO.</div>
         <div>TAG NUMBER</div>
         <div style="text-align:right;">ACTION</div>
       </div>
@@ -20437,7 +20513,7 @@ async function loadPullOutPopup(){
   try{
     pullOutPopupRows = await fetchAllRowsForStats(
       "pull_out",
-      "BR,NTAGN,LENSTYPE,DESCRIPTION,STATUS"
+      "*"
     );
     renderPullOutPopup();
     loadPullOutCount();
@@ -20465,10 +20541,11 @@ function getPullOutFilteredRows(){
   return (Array.isArray(pullOutPopupRows) ? pullOutPopupRows : []).filter(row=>{
     const rb = String(row?.BR || "").trim().toUpperCase();
     const tag = String(row?.NTAGN || "").trim().toLowerCase();
+    const slip = getPullOutSlipNo(row).toLowerCase();
     const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
 
     if(branch !== "ALL" && rb !== branch) return false;
-    if(search && !tag.includes(search)) return false;
+    if(search && !tag.includes(search) && !slip.includes(search)) return false;
 
     if(statusFilter === "ONGOING" && state !== "PULL OUT") return false;
     if(statusFilter === "RETRIEVE" && state !== "RETRIEVE") return false;
@@ -20580,6 +20657,7 @@ function renderPullOutPopup(){
     const t = String(row?.NTAGN || "").trim();
     const type = String(row?.LENSTYPE || "—").trim();
     const description = String(row?.DESCRIPTION || "—").trim();
+    const slipNo = (getPullOutSlipNo(row) || "—");
     const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
     const isRetrieved = state === "RETRIEVE";
     const key = pullOutSelectionKey(b,t);
@@ -20602,6 +20680,7 @@ function renderPullOutPopup(){
         </div>
         <div class="pullOutCell">${escapeHtml(type || "—")}</div>
         <div class="pullOutCell description">${escapeHtml(description || "—")}</div>
+        <div class="pullOutCell"><span class="pullOutSlipTag">${escapeHtml(slipNo || "—")}</span></div>
         <div class="pullOutCell"><span class="pullOutTag">${escapeHtml(t || "—")}</span></div>
         <div class="pullOutCell pullOutActionsCell" style="justify-content:flex-end;">
           ${isRetrieved ? "" : `
@@ -21643,11 +21722,12 @@ function pullOutExportRows(){
     .filter(row=>{
       const rb = String(row?.BR || "").trim().toUpperCase();
       const tag = String(row?.NTAGN || "").trim().toLowerCase();
+      const slip = getPullOutSlipNo(row).toLowerCase();
       const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
 
       if(state !== "PULL OUT") return false;
       if(branch !== "ALL" && rb !== branch) return false;
-      if(search && !tag.includes(search)) return false;
+      if(search && !tag.includes(search) && !slip.includes(search)) return false;
 
       return true;
     })
@@ -21655,6 +21735,7 @@ function pullOutExportRows(){
       BR:row?.BR,
       LENSTYPE:row?.LENSTYPE,
       DESCRIPTION:row?.DESCRIPTION,
+      PULL_OUT_SLIP_NO:getPullOutSlipNo(row),
       NTAGN:row?.NTAGN
     }));
 }
@@ -21669,12 +21750,9 @@ async function downloadPullOutExcel(){
     ).trim().toUpperCase();
 
     /* Pull Out downloads contain ONLY ongoing requests (PULL OUT).
-       RETRIEVE records are excluded from both Excel and PDF.
-       The export remains A-V exactly like the inventory data. */
-    const exportRows = await fetchAllRowsForStats(
-      "pull_out",
-      DB_COLUMNS.slice(0,22).concat(["STATUS"]).join(",")
-    );
+       The Pull Out Slip Number is stored in the pull_out table's SI NO. column.
+       The spreadsheet header is renamed for clarity; Sold Out tables are unchanged. */
+    const exportRows = await fetchAllRowsForStats("pull_out","*");
 
     const searchFiltered = String(
       document.getElementById("pullOutSearch")?.value || ""
@@ -21683,17 +21761,18 @@ async function downloadPullOutExcel(){
     const rows = (Array.isArray(exportRows) ? exportRows : []).filter(row=>{
       const rb = String(row?.BR || "").trim().toUpperCase();
       const tag = String(row?.NTAGN || "").trim().toLowerCase();
+      const slip = getPullOutSlipNo(row).toLowerCase();
       const state = String(row?.STATUS || "").trim().toUpperCase();
 
       if(state !== "PULL OUT") return false;
       if(branch !== "ALL" && rb !== branch) return false;
-      if(searchFiltered && !tag.includes(searchFiltered)) return false;
+      if(searchFiltered && !tag.includes(searchFiltered) && !slip.includes(searchFiltered)) return false;
       return true;
     });
 
-    const headers = DB_COLUMNS.slice(0,22);
+    const headers = DB_COLUMNS.slice(0,22).concat(["PULL OUT SLIP NO."]);
     const data = rows.map(row=>
-      headers.map(col=>row?.[col] ?? "")
+      headers.map(col=>col === "PULL OUT SLIP NO." ? getPullOutSlipNo(row) : (row?.[col] ?? ""))
     );
 
     const meta = [
@@ -21710,14 +21789,15 @@ async function downloadPullOutExcel(){
       headers,
       data,
       {
-        widths:DB_COLUMNS.slice(0,22).map(col=>{
+        widths:headers.map(col=>{
           if(col === "DESCRIPTION") return 55;
           if(col === "NTAGN") return 28;
+          if(col === "PULL OUT SLIP NO.") return 24;
           if(col === "LENSTYPE") return 18;
           return 18;
         }),
-        centerCols:DB_COLUMNS.slice(0,22).map((col,i)=>
-          (col === "BR" || col === "NTAGN" || col === "LENSTYPE") ? i : -1
+        centerCols:headers.map((col,i)=>
+          (col === "BR" || col === "NTAGN" || col === "LENSTYPE" || col === "PULL OUT SLIP NO.") ? i : -1
         ).filter(i=>i>=0)
       }
     );
@@ -21827,12 +21907,13 @@ async function downloadPullOutPdf(){
 
     y += 24;
 
-    /* Table: BRANCH / LENS TYPE / DESCRIPTION / TAG NUMBER only. */
+    /* Display the pull_out table's SI NO. value using the Pull Out Slip label. */
     const C = [
-      {l:"BRANCH",      k:"BR",          w:28},
-      {l:"LENS TYPE",   k:"LENSTYPE",   w:42},
-      {l:"DESCRIPTION", k:"DESCRIPTION",w:105},
-      {l:"TAG NUMBER",  k:"NTAGN",      w:80}
+      {l:"BRANCH",          k:"BR",                w:23},
+      {l:"LENS TYPE",       k:"LENSTYPE",         w:36},
+      {l:"DESCRIPTION",     k:"DESCRIPTION",      w:92},
+      {l:"PULL OUT SLIP NO.",k:"PULL_OUT_SLIP_NO", w:42},
+      {l:"TAG NUMBER",      k:"NTAGN",            w:72}
     ];
 
     function drawHeader(){
@@ -21855,6 +21936,7 @@ async function downloadPullOutPdf(){
         aoPdfSafeText(R.BR),
         aoPdfSafeText(R.LENSTYPE),
         aoPdfSafeText(R.DESCRIPTION),
+        aoPdfSafeText(R.PULL_OUT_SLIP_NO),
         aoPdfSafeText(R.NTAGN)
       ];
 

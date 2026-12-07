@@ -6636,8 +6636,11 @@ thead th{color:#eaf6ff;background:linear-gradient(100deg,#173b68,#205383 56%,#25
 .pullOutSelect,.pullOutInput{min-height:40px;padding:0 11px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#173247;font-size:11px;font-weight:750;outline:none;}
 .pullOutSelect{min-width:180px;}
 #pullOutStatusFilter{min-width:185px;}
-.pullOutInput{flex:1;min-width:220px;}
+.pullOutSearchGroup{display:flex;align-items:center;gap:6px;flex:1 1 260px;min-width:260px;}
+.pullOutInput{flex:1;min-width:0;width:100%;}
+.pullOutSearchGo{min-height:40px;flex:0 0 auto;padding:0 16px;white-space:nowrap;}
 .pullOutSelect:focus,.pullOutInput:focus{border-color:#38aee2;box-shadow:0 0 0 3px rgba(56,189,248,.10);}
+@media(max-width:640px){.pullOutSearchGroup{flex-basis:100%;min-width:0;}}
 .pullOutActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;}
 .pullOutActions > .controlBtn[data-pullout-bulk-delete="1"],
 .pullOutActions > .controlBtn[data-pullout-bulk-retrieve="1"]{display:inline-flex;align-items:center;justify-content:center;line-height:1;}
@@ -20169,6 +20172,8 @@ async function deleteReportedMissingUnrecoverableConfirmed(branch,tag){
 let pullOutPopupRows = [];
 let pullOutPopupLoading = false;
 let pullOutSelectedKeys = new Set();
+// Pull Out searches are applied only when the user presses Enter or GO.
+let pullOutSearchApplied = "";
 
 // Pull Out records use the central pull_out table's SI NO. column as the slip number.
 // Fallback keeps older records (from the temporary PULL_OUT_SLIP_NO implementation) readable.
@@ -20410,8 +20415,9 @@ async function openPullOutPopup(){
   const existing = document.getElementById("pullOutModal");
   if(existing) existing.remove();
 
-  /* Start each Pull Out popup with a clean bulk-transfer selection. */
+  /* Start each Pull Out popup with clean selection and search state. */
   pullOutSelectedKeys.clear();
+  pullOutSearchApplied = "";
 
   const selectedBranch = String(
     document.getElementById("branch")?.value || "ALL"
@@ -20442,7 +20448,10 @@ async function openPullOutPopup(){
             <option value="RETRIEVE">DELETED</option>
             <option value="ALL">ALL STATUS</option>
           </select>
-          <input id="pullOutSearch" class="pullOutInput" type="search" autocomplete="off" placeholder="🔍 Search by Tag or Pull Out Slip No.">
+          <div class="pullOutSearchGroup">
+            <input id="pullOutSearch" class="pullOutInput" type="search" autocomplete="off" placeholder="🔍 Exact Tag or Pull Out Slip No." aria-label="Exact search by Tag Number or Pull Out Slip Number">
+            <button type="button" class="controlBtn primary pullOutSearchGo" data-pullout-search-go="1">GO</button>
+          </div>
           <button type="button" class="controlBtn" data-pullout-refresh="1">♻ Refresh</button>
         </div>
 
@@ -20490,7 +20499,16 @@ async function openPullOutPopup(){
     statusFilter.addEventListener("change",renderPullOutPopup);
   }
 
-  modal.querySelector("#pullOutSearch")?.addEventListener("input",renderPullOutPopup);
+  const pullOutSearchInput = modal.querySelector("#pullOutSearch");
+  const applyPullOutSearch = ()=>applyPullOutExactSearch();
+  modal.querySelector("[data-pullout-search-go='1']")?.addEventListener("click",applyPullOutSearch);
+  pullOutSearchInput?.addEventListener("keydown",event=>{
+    if(event.key === "Enter"){
+      event.preventDefault();
+      event.stopPropagation();
+      applyPullOutSearch();
+    }
+  });
   modal.querySelector("[data-pullout-bulk-transfer='1']")?.addEventListener("click",openBulkPullOutTransferChooser);
   modal.querySelector("[data-pullout-refresh='1']")?.addEventListener("click",loadPullOutPopup);
   modal.querySelector("[data-pullout-bulk-delete='1']")?.addEventListener("click",()=>bulkSetPullOutStatus("RETRIEVE"));
@@ -20525,14 +20543,24 @@ async function loadPullOutPopup(){
   }
 }
 
+function applyPullOutExactSearch(){
+  const input = document.getElementById("pullOutSearch");
+  pullOutSearchApplied = String(input?.value || "")
+    .replace(/\s+/g," ")
+    .trim()
+    .toLocaleLowerCase();
+  renderPullOutPopup();
+}
+
 function getPullOutFilteredRows(){
   const branch = String(
     document.getElementById("pullOutBranchFilter")?.value || "ALL"
   ).trim().toUpperCase();
 
-  const search = String(
-    document.getElementById("pullOutSearch")?.value || ""
-  ).trim().toLowerCase();
+  const search = String(pullOutSearchApplied || "")
+    .replace(/\s+/g," ")
+    .trim()
+    .toLocaleLowerCase();
 
   const statusFilter = String(
     document.getElementById("pullOutStatusFilter")?.value || "ONGOING"
@@ -20540,12 +20568,14 @@ function getPullOutFilteredRows(){
 
   return (Array.isArray(pullOutPopupRows) ? pullOutPopupRows : []).filter(row=>{
     const rb = String(row?.BR || "").trim().toUpperCase();
-    const tag = String(row?.NTAGN || "").trim().toLowerCase();
-    const slip = getPullOutSlipNo(row).toLowerCase();
+    const tag = String(row?.NTAGN || "").replace(/\s+/g," ").trim().toLocaleLowerCase();
+    const slip = getPullOutSlipNo(row).replace(/\s+/g," ").trim().toLocaleLowerCase();
     const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
 
     if(branch !== "ALL" && rb !== branch) return false;
-    if(search && !tag.includes(search) && !slip.includes(search)) return false;
+    // Exact equality prevents 12345 from also returning 123455.
+    // The same exact-match rule applies to both Tag Number and Slip Number.
+    if(search && tag !== search && slip !== search) return false;
 
     if(statusFilter === "ONGOING" && state !== "PULL OUT") return false;
     if(statusFilter === "RETRIEVE" && state !== "RETRIEVE") return false;
@@ -21714,20 +21744,21 @@ function pullOutExportRows(){
     document.getElementById("pullOutBranchFilter")?.value || "ALL"
   ).trim().toUpperCase();
 
-  const search = String(
-    document.getElementById("pullOutSearch")?.value || ""
-  ).trim().toLowerCase();
+  const search = String(pullOutSearchApplied || "")
+    .replace(/\s+/g," ")
+    .trim()
+    .toLocaleLowerCase();
 
   return (Array.isArray(pullOutPopupRows) ? pullOutPopupRows : [])
     .filter(row=>{
       const rb = String(row?.BR || "").trim().toUpperCase();
-      const tag = String(row?.NTAGN || "").trim().toLowerCase();
-      const slip = getPullOutSlipNo(row).toLowerCase();
+      const tag = String(row?.NTAGN || "").replace(/\s+/g," ").trim().toLocaleLowerCase();
+      const slip = getPullOutSlipNo(row).replace(/\s+/g," ").trim().toLocaleLowerCase();
       const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
 
       if(state !== "PULL OUT") return false;
       if(branch !== "ALL" && rb !== branch) return false;
-      if(search && !tag.includes(search) && !slip.includes(search)) return false;
+      if(search && tag !== search && slip !== search) return false;
 
       return true;
     })
@@ -21754,19 +21785,20 @@ async function downloadPullOutExcel(){
        The spreadsheet header is renamed for clarity; Sold Out tables are unchanged. */
     const exportRows = await fetchAllRowsForStats("pull_out","*");
 
-    const searchFiltered = String(
-      document.getElementById("pullOutSearch")?.value || ""
-    ).trim().toLowerCase();
+    const searchFiltered = String(pullOutSearchApplied || "")
+      .replace(/\s+/g," ")
+      .trim()
+      .toLocaleLowerCase();
 
     const rows = (Array.isArray(exportRows) ? exportRows : []).filter(row=>{
       const rb = String(row?.BR || "").trim().toUpperCase();
-      const tag = String(row?.NTAGN || "").trim().toLowerCase();
-      const slip = getPullOutSlipNo(row).toLowerCase();
+      const tag = String(row?.NTAGN || "").replace(/\s+/g," ").trim().toLocaleLowerCase();
+      const slip = getPullOutSlipNo(row).replace(/\s+/g," ").trim().toLocaleLowerCase();
       const state = String(row?.STATUS || "").trim().toUpperCase();
 
       if(state !== "PULL OUT") return false;
       if(branch !== "ALL" && rb !== branch) return false;
-      if(searchFiltered && !tag.includes(searchFiltered) && !slip.includes(searchFiltered)) return false;
+      if(searchFiltered && tag !== searchFiltered && slip !== searchFiltered) return false;
       return true;
     });
 

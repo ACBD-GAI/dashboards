@@ -20206,6 +20206,17 @@ function getSelectedPullOutItems(){
     .filter(item=>item.branch && item.tag);
 }
 
+// Returns checked rows currently visible under the active branch/status/search filters.
+// Used by DELETE ALL and RETRIEVE ALL so neither action affects unchecked rows.
+function getSelectedPullOutRows(){
+  return getPullOutFilteredRows().filter(row=>{
+    const branch = String(row?.BR || "").trim().toUpperCase();
+    const tag = String(row?.NTAGN || "").trim();
+    if(!branch || !tag) return false;
+    return pullOutSelectedKeys.has(pullOutSelectionKey(branch,tag));
+  });
+}
+
 function pullOutRecordFromStock(row, branch, tag, slipNo){
   const record = {};
   DB_COLUMNS.forEach(col=>{
@@ -20592,12 +20603,21 @@ function updatePullOutBulkButtons(){
   const deleteBtn = document.querySelector("[data-pullout-bulk-delete='1']");
   const retrieveBtn = document.querySelector("[data-pullout-bulk-retrieve='1']");
   const transferBtn = document.querySelector("[data-pullout-bulk-transfer='1']");
+  const selectedRows = getSelectedPullOutRows();
+  const selectedOngoingCount = selectedRows.filter(row=>
+    String(row?.STATUS || "PULL OUT").trim().toUpperCase() === "PULL OUT"
+  ).length;
+  const selectedDeletedCount = selectedRows.filter(row=>
+    String(row?.STATUS || "PULL OUT").trim().toUpperCase() === "RETRIEVE"
+  ).length;
 
   if(deleteBtn){
     deleteBtn.style.display = (statusFilter === "RETRIEVE") ? "none" : "inline-flex";
+    deleteBtn.disabled = selectedOngoingCount === 0;
   }
   if(retrieveBtn){
     retrieveBtn.style.display = (statusFilter === "ONGOING") ? "none" : "inline-flex";
+    retrieveBtn.disabled = selectedDeletedCount === 0;
   }
   if(transferBtn){
     const selectedCount = getSelectedPullOutItems().length;
@@ -20617,7 +20637,7 @@ function renderPullOutPopup(){
   /* Remove selections that no longer exist in the current loaded data. */
   const validKeys = new Set(
     (Array.isArray(pullOutPopupRows) ? pullOutPopupRows : [])
-      .filter(row=>String(row?.STATUS || "PULL OUT").trim().toUpperCase() === "PULL OUT")
+      .filter(row=>String(row?.BR || "").trim() && String(row?.NTAGN || "").trim())
       .map(row=>pullOutSelectionKey(row?.BR,row?.NTAGN))
   );
   pullOutSelectedKeys.forEach(key=>{
@@ -20629,7 +20649,7 @@ function renderPullOutPopup(){
   updatePullOutBulkButtons();
 
   const status = document.getElementById("pullOutPopupStatus");
-  const selectedCount = getSelectedPullOutItems().length;
+  const selectedCount = getSelectedPullOutRows().length;
 
   if(status){
     status.innerHTML =
@@ -20649,7 +20669,7 @@ function renderPullOutPopup(){
   }
 
   const selectableRows = rows.filter(row=>
-    String(row?.STATUS || "PULL OUT").trim().toUpperCase() === "PULL OUT"
+    String(row?.BR || "").trim() && String(row?.NTAGN || "").trim()
   );
   const allSelectableSelected =
     selectableRows.length > 0 &&
@@ -20691,22 +20711,20 @@ function renderPullOutPopup(){
     const state = String(row?.STATUS || "PULL OUT").trim().toUpperCase();
     const isRetrieved = state === "RETRIEVE";
     const key = pullOutSelectionKey(b,t);
-    const isSelected = !isRetrieved && pullOutSelectedKeys.has(key);
+    const isSelected = pullOutSelectedKeys.has(key);
 
     return `
       <div class="pullOutRow">
         <div class="pullOutCell pullOutSelectCell">
-          ${isRetrieved ? "" : `
-            <input
-              type="checkbox"
-              class="pullOutItemCheck"
-              data-pullout-select="1"
-              data-branch="${escapeHtmlAttribute(b)}"
-              data-tag="${escapeHtmlAttribute(t)}"
-              aria-label="Select ${escapeHtmlAttribute(t)}"
-              ${isSelected ? "checked" : ""}
-            >
-          `}
+          <input
+            type="checkbox"
+            class="pullOutItemCheck"
+            data-pullout-select="1"
+            data-branch="${escapeHtmlAttribute(b)}"
+            data-tag="${escapeHtmlAttribute(t)}"
+            aria-label="Select ${escapeHtmlAttribute(t)}"
+            ${isSelected ? "checked" : ""}
+          >
         </div>
         <div class="pullOutCell">${escapeHtml(type || "—")}</div>
         <div class="pullOutCell description">${escapeHtml(description || "—")}</div>
@@ -20779,9 +20797,9 @@ async function bulkSetPullOutStatus(targetState){
   targetState = String(targetState || "").trim().toUpperCase();
   if(targetState !== "PULL OUT" && targetState !== "RETRIEVE") return;
 
-  const visibleRows = getPullOutFilteredRows();
   const sourceState = targetState === "RETRIEVE" ? "PULL OUT" : "RETRIEVE";
-  const items = visibleRows
+  const selectedRows = getSelectedPullOutRows();
+  const items = selectedRows
     .filter(row=>String(row?.STATUS || "PULL OUT").trim().toUpperCase() === sourceState)
     .map(row=>({
       branch:String(row?.BR || "").trim().toUpperCase(),
@@ -20792,8 +20810,8 @@ async function bulkSetPullOutStatus(targetState){
   if(!items.length){
     showStatus(
       targetState === "RETRIEVE"
-        ? "No ongoing Pull Out items match the current filters."
-        : "No deleted Pull Out items match the current filters."
+        ? "Check the ongoing Pull Out items you want to DELETE first."
+        : "Check the deleted Pull Out items you want to RETRIEVE first."
     );
     return;
   }
@@ -20801,7 +20819,7 @@ async function bulkSetPullOutStatus(targetState){
   const actionLabel = targetState === "RETRIEVE" ? "DELETE" : "RETRIEVE";
   const filterLabel = targetState === "RETRIEVE" ? "ongoing" : "deleted";
   const confirmed = await pullOutInlineConfirm(
-    actionLabel + " all " + items.length + " " + filterLabel + " Pull Out item" + (items.length === 1 ? "" : "s") + " matching the current filters?",
+    actionLabel + " only the " + items.length + " checked " + filterLabel + " Pull Out item" + (items.length === 1 ? "" : "s") + "?",
     actionLabel
   );
   if(!confirmed) return;
@@ -20840,7 +20858,11 @@ async function bulkSetPullOutStatus(targetState){
       const key =
         String(row?.BR || "").trim().toUpperCase() + "||" +
         String(row?.NTAGN || "").trim();
-      if(changedKeys.has(key)) row.STATUS = targetState;
+      if(changedKeys.has(key)){
+        row.STATUS = targetState;
+        // Require an explicit new selection before a second bulk action.
+        pullOutSelectedKeys.delete(key);
+      }
     });
 
     renderPullOutPopup();
